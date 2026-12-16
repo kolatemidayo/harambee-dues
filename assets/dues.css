@@ -1,0 +1,48 @@
+/* Harambee Dues — builds on Harambee Donations' .hmb styles. */
+.hmbd { display: grid; gap: 14px; }
+.hmbd h2, .hmbd h3 { margin: 0; }
+.hmbd-alert { margin: 0; padding: 12px 14px; border-radius: 10px; font-weight: 600; }
+.hmbd-alert.is-ok { background: #ecfdf3; color: #05603a; }
+.hmbd-alert.is-bad { background: #fef3f2; color: #b42318; }
+.hmbd-signin { display: grid; gap: 12px; }
+.hmbd-signin p { margin: 0; }
+.hmbd-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.hmbd-sub { margin: 2px 0 0; color: var(--hmb-muted); font-size: 14px; }
+.hmbd-link { background: none; border: 0; padding: 10px 0; min-height: 44px; color: var(--hmb-accent); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.hmbd-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; border-radius: var(--hmb-radius); }
+.hmbd-summary.is-owing { background: #fff6ed; border: 1px solid #fed7aa; }
+.hmbd-summary.is-owing strong { font-size: 26px; color: #9a3412; }
+.hmbd-summary.is-clear { background: #ecfdf3; border: 1px solid #abefc6; justify-content: flex-start; }
+.hmbd-summary.is-clear .hmb-result__ico { width: 36px; height: 36px; margin: 0; flex: none; }
+.hmbd-due { display: grid; gap: 10px; }
+.hmbd-due__top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.hmbd-amt { font-weight: 700; white-space: nowrap; }
+.hmbd-due__top .hmbd-amt { font-size: 20px; }
+.hmbd-status { display: flex; gap: 6px; align-items: flex-start; margin: 0; font-size: 14px; font-weight: 600; }
+.hmbd-status > .hmb-ico { flex: none; margin-top: 2px; }
+.hmbd-status > span, .hmbd-status > a { min-width: 0; }
+.hmbd-status .hmb-ico { width: 18px; height: 18px; }
+.hmbd-status.is-late { color: #b42318; }
+.hmbd-status.is-wait { color: #854a0e; }
+.hmbd-pay > summary { list-style: none; width: 100%; box-sizing: border-box; justify-content: center; }
+.hmbd-pay > summary::-webkit-details-marker { display: none; }
+.hmbd-pay[open] > summary { display: none; }
+.hmbd-pay__form { display: grid; gap: 12px; }
+.hmbd-q { margin: 0; font-weight: 700; }
+.hmbd-go { width: 100%; box-sizing: border-box; }
+.hmbd-pay .hmb-fine { margin: 0; display: flex; gap: 6px; align-items: flex-start; }
+.hmbd-pay .hmb-fine .hmb-ico { width: 14px; height: 14px; flex: none; margin-top: 3px; }
+.hmbd-h { margin-top: 8px !important; font-size: 18px; }
+.hmbd-paid { list-style: none; margin: 0; padding: 4px 16px; }
+.hmbd-paid li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hmb-line); }
+.hmbd-paid li:last-child { border-bottom: 0; }
+.hmbd-paid__what { flex: 1; min-width: 0; }
+.hmbd-paid__what small { display: block; color: var(--hmb-muted); font-size: 13px; overflow-wrap: anywhere; }
+.hmbd-tick { width: 28px; height: 28px; border-radius: 50%; background: #ecfdf3; color: #067647; display: grid; place-items: center; flex: none; }
+.hmbd-tick .hmb-ico { width: 16px; height: 16px; }
+.hmbd-help { text-align: center; }
+/* Long references: keep the Copy button whole, wrap the reference instead. */
+.hmbd .hmb-copy { flex: none; white-space: nowrap; min-height: 44px; }
+.hmbd .hmb-bank dd { word-break: normal; overflow-wrap: anywhere; }
+.hmbd .hmb-bank dd > span { min-width: 0; }
+.hmbd-link { white-space: nowrap; }
