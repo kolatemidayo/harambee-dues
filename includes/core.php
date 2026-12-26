@@ -66,13 +66,31 @@ function hmbd_page_url( $args = array() ) {
 }
 
 /**
+ * This plugin's own random secret, made once per site. Used only to sign sign-in and payment links.
+ *
+ * @return string
+ */
+function hmbd_secret() {
+	$secret = get_option( 'hmbd_secret' );
+	if ( ! is_string( $secret ) || strlen( $secret ) < 32 ) {
+		if ( false !== $secret ) {
+			delete_option( 'hmbd_secret' );
+		}
+		// add_option() does nothing if another request saved one first, so read it back.
+		add_option( 'hmbd_secret', wp_generate_password( 64, false, false ) );
+		$secret = (string) get_option( 'hmbd_secret' );
+	}
+	return $secret;
+}
+
+/**
  * Sign a value.
  *
  * @param string $v Value.
  * @return string
  */
 function hmbd_sign( $v ) {
-	return hash_hmac( 'sha256', 'hmbd|' . $v, wp_salt( 'secure_auth' ) );
+	return hash_hmac( 'sha256', 'hmbd|' . $v, hmbd_secret() );
 }
 
 /* -------------------------------------------------------------------------

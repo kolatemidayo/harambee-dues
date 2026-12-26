@@ -118,18 +118,20 @@ add_action( 'admin_post_hmbd_link', 'hmbd_handle_link' );
  * Email a sign-in link. Always gives the same answer, so the page never reveals who is a member.
  */
 function hmbd_handle_link() {
-	// phpcs:disable WordPress.Security.NonceVerification.Missing -- public form; rate limited, answer never reveals membership.
+	if ( ! isset( $_POST['_hmbd_nonce'] ) || ! wp_verify_nonce( sanitize_key( $_POST['_hmbd_nonce'] ), 'hmbd_link' ) ) {
+		wp_safe_redirect( add_query_arg( 'hmbd_m', 'stale', hmbd_page_url() ) );
+		exit;
+	}
 	$email = isset( $_POST['email'] ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : '';
 	$hp    = ! empty( $_POST['hmbd_website'] );
-	// phpcs:enable
 	$back = hmbd_page_url();
 	if ( ! is_email( $email ) ) {
 		wp_safe_redirect( add_query_arg( 'hmbd_m', 'bademail', $back ) );
 		exit;
 	}
 	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
-	$rk = 'hmbd_rl_' . md5( $ip . wp_salt( 'nonce' ) );
-	$ek = 'hmbd_re_' . md5( strtolower( $email ) . wp_salt( 'nonce' ) );
+	$rk = 'hmbd_rl_' . md5( $ip );
+	$ek = 'hmbd_re_' . md5( strtolower( $email ) );
 	$n  = (int) get_transient( $rk );
 	$en = (int) get_transient( $ek );
 	if ( $n >= 8 || $en >= 3 ) {
@@ -255,6 +257,7 @@ function hmbd_notice() {
 		'bademail' => array( 'bad', __( 'Please enter a valid email address, like name@example.com.', 'harambee-dues' ) ),
 		'wait'     => array( 'bad', __( 'We’ve already sent a few links. Please check your inbox and spam folder, or try again in an hour.', 'harambee-dues' ) ),
 		'expired'  => array( 'bad', __( 'That link has expired or was already used. Enter your email below and we’ll send a new one.', 'harambee-dues' ) ),
+		'stale'    => array( 'bad', __( 'This page was open for a while, so we refreshed it to keep you safe. Please enter your email again.', 'harambee-dues' ) ),
 		'session'  => array( 'bad', __( 'Please sign in again to pay.', 'harambee-dues' ) ),
 		'nodue'    => array( 'bad', __( 'That due isn’t on your list. Please choose from the dues shown below.', 'harambee-dues' ) ),
 		'already'  => array( 'ok', __( 'Good news: that due is already paid.', 'harambee-dues' ) ),
@@ -303,6 +306,7 @@ function hmbd_signin_html() {
 		<?php echo wp_kses_post( hmbd_notice() ); ?>
 		<form class="hmb-card hmbd-signin" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="hmbd_link">
+			<?php wp_nonce_field( 'hmbd_link', '_hmbd_nonce', false ); // This page is never page-cached, so the nonce is always fresh. ?>
 			<h2><?php esc_html_e( 'See and pay your dues', 'harambee-dues' ); ?></h2>
 			<p><?php esc_html_e( 'Enter the email address you gave us. We’ll email you a link to sign in. No password needed.', 'harambee-dues' ); ?></p>
 			<div class="hmb-field">

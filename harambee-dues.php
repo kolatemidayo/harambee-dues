@@ -3,7 +3,7 @@
  * Plugin Name:       Harambee Dues – Membership Dues & Levies with Paystack, Flutterwave and Bank Transfer
  * Plugin URI:        https://witiworld.ng/harambee-dues/
  * Description:       Collect membership dues and levies for associations, alumni groups, cooperatives, estates and church groups. See who has paid at a glance, let members pay online with a sign-in link, and send reminders in one click.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Requires Plugins:  harambee-donations
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'HMBD_VERSION', '1.0.0' );
+define( 'HMBD_VERSION', '1.0.1' );
 define( 'HMBD_FILE', __FILE__ );
 define( 'HMBD_DIR', plugin_dir_path( __FILE__ ) );
 define( 'HMBD_URL', plugin_dir_url( __FILE__ ) );
