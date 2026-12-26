@@ -5,7 +5,7 @@ Requires at least: 6.5
 Tested up to: 6.9
 Requires PHP: 7.4
 Requires Plugins: harambee-donations
-Stable tag: 1.0.1
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -87,6 +87,13 @@ Your members and payment records are kept, because they are financial records. S
 4. The member's page on a phone: sign in with an emailed link.
 
 == Changelog ==
+
+= 1.1.0 =
+* New: balances. If a payment covers only part of a due, the member, the treasurer, receipts, reminders and the CSV all show what is paid and what is left.
+* New: a member who chose bank transfer but hasn't sent the money can choose another way to pay.
+* New: actions and filters for developers (due settings, amount to pay, recording a payment).
+* Improved: a payment above what was owed is flagged for the treasurer.
+* Fixed: a resent receipt shows the date of the payment.
 
 = 1.0.1 =
 * Security: the sign-in form is checked with a security token, and links are signed with the plugin's own secret. Members sign in once more after updating.

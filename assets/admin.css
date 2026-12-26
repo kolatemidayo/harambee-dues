@@ -52,3 +52,8 @@ label.hmbd-chk { display: inline-flex !important; gap: 6px; align-items: center;
 	.hmbd-wrap .search-box input[type=search] { flex: 1; }
 	.hmbd-wrap .subsubsub { float: none; }
 }
+.hmbd-pays summary { cursor: pointer; color: #2271b1; font-size: 12px; min-height: 28px; line-height: 28px; }
+.hmbd-pays ul { margin: 4px 0 0; }
+.hmbd-pays li { border-top: 1px solid #f0f0f1; padding: 8px 0; margin: 0; }
+.hmbd-pays li .hmbd-actions { margin-top: 6px; }
+.hmbd-record input, .hmbd-record select { width: 100%; min-height: 40px; box-sizing: border-box; }

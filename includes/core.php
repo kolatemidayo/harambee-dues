@@ -283,7 +283,7 @@ function hmbd_payment( $id ) {
 		return null;
 	}
 	$p = array( 'id' => $post->ID );
-	foreach ( array( 'ref', 'member', 'due', 'amount', 'currency', 'method', 'status', 'paid_at', 'test', 'note' ) as $f ) {
+	foreach ( array( 'ref', 'member', 'due', 'amount', 'currency', 'method', 'status', 'paid_at', 'test', 'note', 'part', 'due_amount' ) as $f ) {
 		$p[ $f ] = get_post_meta( $post->ID, '_hmbd_' . $f, true );
 	}
 	$p['member'] = (int) $p['member'];
@@ -315,9 +315,52 @@ function hmbd_payment_by_ref( $ref ) {
 }
 
 /**
- * Who has paid what: [member id][due id] => paid payment, plus pending bank transfers.
+ * Add up what a member has paid towards one due.
  *
- * @return array{paid: array, pending: array}
+ * A due is settled when it was paid in one go, or when the part payments reach its amount. Raising
+ * the amount later doesn't reopen a due that was already settled.
+ *
+ * @param array[]    $payments Paid payments for one member and one due.
+ * @param array|null $due      Due.
+ * @return array{paid: float, balance: float, settled: bool, last: array|null, payments: array[]}
+ */
+function hmbd_sum( $payments, $due ) {
+	usort(
+		$payments,
+		function ( $a, $b ) {
+			return array( (int) $a['paid_at'], $a['id'] ) <=> array( (int) $b['paid_at'], $b['id'] );
+		}
+	);
+	$paid   = 0.0;
+	$full   = false;
+	$newest = null;
+	foreach ( $payments as $p ) {
+		$paid += $p['amount'];
+		$full  = $full || ! $p['part'];
+		if ( ! $newest || $p['id'] > $newest['id'] ) {
+			$newest = $p;
+		}
+	}
+	$paid    = round( $paid, 2 );
+	$price   = $due ? round( (float) $due['amount'], 2 ) : 0.0;
+	$agreed  = $newest ? (float) $newest['due_amount'] : 0.0;
+	$settled = $payments && ( ! $due || $full || $paid >= $price || ( $agreed > 0 && $paid >= $agreed ) );
+	return array(
+		'paid'     => $paid,
+		'balance'  => $settled ? 0.0 : round( max( 0, $price - $paid ), 2 ),
+		'settled'  => (bool) $settled,
+		'last'     => $payments ? end( $payments ) : null,
+		'payments' => $payments,
+	);
+}
+
+/**
+ * Who has paid what, as [member id][due id] => ...
+ *
+ * paid: the last payment of a settled due. sum: totals for every due with any payment.
+ * pending: bank transfers waiting to be confirmed.
+ *
+ * @return array{paid: array, sum: array, pending: array}
  */
 function hmbd_ledger() {
 	$ids = get_posts(
@@ -328,34 +371,50 @@ function hmbd_ledger() {
 			'fields'      => 'ids',
 		)
 	);
+	update_meta_cache( 'post', $ids );
 	$out = array(
 		'paid'    => array(),
+		'sum'     => array(),
 		'pending' => array(),
 	);
+	$got = array();
 	foreach ( $ids as $id ) {
 		$p = hmbd_payment( $id );
 		if ( 'paid' === $p['status'] ) {
-			$out['paid'][ $p['member'] ][ $p['due'] ] = $p;
+			$got[ $p['member'] ][ $p['due'] ][] = $p;
 		} elseif ( 'pending' === $p['status'] && 'bank' === $p['method'] ) {
 			$out['pending'][ $p['member'] ][ $p['due'] ] = $p;
+		}
+	}
+	$dues = array();
+	foreach ( hmbd_dues() as $d ) {
+		$dues[ $d['id'] ] = $d;
+	}
+	foreach ( $got as $member => $by_due ) {
+		foreach ( $by_due as $due => $payments ) {
+			$sum = hmbd_sum( $payments, isset( $dues[ $due ] ) ? $dues[ $due ] : null );
+			$out['sum'][ $member ][ $due ] = $sum;
+			if ( $sum['settled'] ) {
+				$out['paid'][ $member ][ $due ] = $sum['last'];
+			}
 		}
 	}
 	return $out;
 }
 
 /**
- * Has a member paid a due?
+ * What one member has paid towards one due. See hmbd_sum().
  *
  * @param int    $member Member id.
  * @param string $due    Due id.
- * @return array|null The payment.
+ * @return array
  */
-function hmbd_paid( $member, $due ) {
+function hmbd_status( $member, $due ) {
 	$ids = get_posts(
 		array(
 			'post_type'   => 'hmbd_payment',
 			'post_status' => 'private',
-			'numberposts' => 1,
+			'numberposts' => -1,
 			'fields'      => 'ids',
 			'meta_query'  => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 				array(
@@ -373,7 +432,32 @@ function hmbd_paid( $member, $due ) {
 			),
 		)
 	);
-	return $ids ? hmbd_payment( $ids[0] ) : null;
+	return hmbd_sum( array_map( 'hmbd_payment', $ids ), hmbd_due( $due ) );
+}
+
+/**
+ * Has a member paid a due in full?
+ *
+ * @param int    $member Member id.
+ * @param string $due    Due id.
+ * @return array|null The last payment.
+ */
+function hmbd_paid( $member, $due ) {
+	$sum = hmbd_status( $member, $due );
+	return $sum['settled'] ? $sum['last'] : null;
+}
+
+/**
+ * Set a payment's amount, and note whether it covers the whole due or part of it.
+ *
+ * @param int   $id     Payment id.
+ * @param float $amount Amount.
+ * @param array $due    Due.
+ */
+function hmbd_set_amount( $id, $amount, $due ) {
+	update_post_meta( $id, '_hmbd_amount', round( (float) $amount, 2 ) );
+	update_post_meta( $id, '_hmbd_due_amount', round( (float) $due['amount'], 2 ) );
+	update_post_meta( $id, '_hmbd_part', round( (float) $amount, 2 ) < round( (float) $due['amount'], 2 ) ? 1 : 0 );
 }
 
 /**
@@ -382,9 +466,14 @@ function hmbd_paid( $member, $due ) {
  * @param int    $member Member id.
  * @param array  $due    Due.
  * @param string $method paystack|flutterwave|bank|cash|transfer.
+ * @param float  $amount Amount (0 = everything still owed).
  * @return int|WP_Error
  */
-function hmbd_create_payment( $member, $due, $method ) {
+function hmbd_create_payment( $member, $due, $method, $amount = 0 ) {
+	if ( $amount <= 0 ) {
+		$sum    = hmbd_status( $member, $due['id'] );
+		$amount = $sum['settled'] ? (float) $due['amount'] : $sum['balance'];
+	}
 	$prefix = preg_replace( '/[^A-Z0-9]/', '', strtoupper( (string) harambee_get( 'ref_prefix' ) ) );
 	$prefix = $prefix ? substr( $prefix, 0, 6 ) : 'DUE';
 	do {
@@ -406,7 +495,6 @@ function hmbd_create_payment( $member, $due, $method ) {
 		'ref'      => $ref,
 		'member'   => (int) $member,
 		'due'      => $due['id'],
-		'amount'   => (float) $due['amount'],
 		'currency' => harambee_currency(),
 		'method'   => $method,
 		'status'   => 'pending',
@@ -415,6 +503,7 @@ function hmbd_create_payment( $member, $due, $method ) {
 	foreach ( $meta as $k => $v ) {
 		update_post_meta( $id, '_hmbd_' . $k, $v );
 	}
+	hmbd_set_amount( $id, $amount, $due );
 	return (int) $id;
 }
 
@@ -444,9 +533,13 @@ function hmbd_mark_paid( $id, $via = '', $notify = true ) {
 		delete_option( $lock );
 		return false;
 	}
-	if ( hmbd_paid( $p['member'], $p['due'] ) ) {
+	$before = hmbd_status( $p['member'], $p['due'] );
+	if ( $before['settled'] ) {
 		// Paid twice (e.g. online and by transfer): keep it, flag it for a refund decision.
 		update_post_meta( $id, '_hmbd_note', __( 'Duplicate payment: this due was already paid.', 'harambee-dues' ) );
+	} elseif ( hmbd_due( $p['due'] ) && $p['amount'] > $before['balance'] ) {
+		/* translators: %s: amount. */
+		update_post_meta( $id, '_hmbd_note', sprintf( __( '%s more than was owed.', 'harambee-dues' ), harambee_money( $p['amount'] - $before['balance'], $p['currency'] ) ) );
 	}
 	update_post_meta( $id, '_hmbd_status', 'paid' );
 	update_post_meta( $id, '_hmbd_paid_at', time() );
@@ -746,10 +839,16 @@ function hmbd_email( $id, $type, $due = array() ) {
 			$body   .= $btn( hmbd_login_link( $m['id'] ), __( 'See my dues', 'harambee-dues' ) );
 			$body   .= '<p style="color:#667085;font-size:13px">' . esc_html__( 'If you didn’t ask for this, you can ignore this email.', 'harambee-dues' ) . '</p>';
 		} else {
+			$sum = hmbd_status( $m['id'], $due['id'] );
 			/* translators: 1: due title, 2: amount. */
-			$subject = sprintf( __( 'Reminder: %1$s (%2$s)', 'harambee-dues' ), $due['title'], harambee_money( $due['amount'] ) );
-			/* translators: 1: due title, 2: amount, 3: date. */
-			$body .= '<p>' . esc_html( sprintf( __( 'This is a friendly reminder that %1$s of %2$s is due by %3$s. Our records show it hasn’t been paid yet.', 'harambee-dues' ), $due['title'], harambee_money( $due['amount'] ), wp_date( 'j F Y', $due['due'] ) ) ) . '</p>';
+			$subject = sprintf( __( 'Reminder: %1$s (%2$s)', 'harambee-dues' ), $due['title'], harambee_money( $sum['balance'] ) );
+			if ( $sum['paid'] > 0 ) {
+				/* translators: 1: amount paid, 2: due title, 3: amount left, 4: date. */
+				$body .= '<p>' . esc_html( sprintf( __( 'Thank you for the %1$s you have paid towards %2$s. This is a friendly reminder that the remaining %3$s is due by %4$s.', 'harambee-dues' ), harambee_money( $sum['paid'] ), $due['title'], harambee_money( $sum['balance'] ), wp_date( 'j F Y', $due['due'] ) ) ) . '</p>';
+			} else {
+				/* translators: 1: due title, 2: amount, 3: date. */
+				$body .= '<p>' . esc_html( sprintf( __( 'This is a friendly reminder that %1$s of %2$s is due by %3$s. Our records show it hasn’t been paid yet.', 'harambee-dues' ), $due['title'], harambee_money( $due['amount'] ), wp_date( 'j F Y', $due['due'] ) ) ) . '</p>';
+			}
 			$body .= $btn( hmbd_login_link( $m['id'], 7 * DAY_IN_SECONDS ), __( 'Pay now', 'harambee-dues' ) );
 			$body .= '<p style="color:#667085;font-size:13px">' . esc_html__( 'Already paid by transfer or cash? Just reply to this email and we’ll update our records.', 'harambee-dues' ) . '</p>';
 		}
@@ -770,8 +869,13 @@ function hmbd_email( $id, $type, $due = array() ) {
 		__( 'Amount', 'harambee-dues' )    => harambee_money( $p['amount'], $p['currency'] ),
 		__( 'Paid by', 'harambee-dues' )   => harambee_method_label( $p['method'] ),
 		__( 'Reference', 'harambee-dues' ) => $p['ref'],
-		__( 'Date', 'harambee-dues' )      => wp_date( get_option( 'date_format' ) ),
+		__( 'Date', 'harambee-dues' )      => wp_date( get_option( 'date_format' ), $p['paid_at'] ? (int) $p['paid_at'] : null ),
 	);
+	$sum  = hmbd_status( $p['member'], $p['due'] );
+	if ( 'paid' === $p['status'] && $p['part'] ) {
+		$rows[ __( 'Paid so far', 'harambee-dues' ) ]  = harambee_money( $sum['paid'], $p['currency'] );
+		$rows[ __( 'Still to pay', 'harambee-dues' ) ] = $sum['settled'] ? __( 'Nothing. Fully paid.', 'harambee-dues' ) : harambee_money( $sum['balance'], $p['currency'] );
+	}
 	if ( 'admin' === $type ) {
 		if ( ! is_email( $s['notify_email'] ) ) {
 			return false;

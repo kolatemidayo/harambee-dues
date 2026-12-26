@@ -201,6 +201,20 @@ function hmbd_handle_pay() {
 		wp_safe_redirect( add_query_arg( 'hmbd_m', 'nomethod', $back ) . '#hmbd-' . $due['id'] );
 		exit;
 	}
+	$sum = hmbd_status( $member, $due['id'] );
+	/**
+	 * Amount the member is about to pay: everything they still owe, unless changed.
+	 *
+	 * @param float|WP_Error $amount Amount.
+	 * @param array          $due    Due.
+	 * @param int            $member Member id.
+	 */
+	$amount = apply_filters( 'hmbd_pay_amount', $sum['balance'], $due, $member );
+	$amount = is_wp_error( $amount ) ? 0 : round( (float) $amount, 2 );
+	if ( $amount <= 0 || $amount > $sum['balance'] ) {
+		wp_safe_redirect( add_query_arg( 'hmbd_m', 'amount', $back ) . '#hmbd-' . $due['id'] );
+		exit;
+	}
 	// Choosing bank transfer again reuses the same reference, so the treasurer sees one entry.
 	if ( 'bank' === $method ) {
 		$ledger = hmbd_ledger();
@@ -209,7 +223,7 @@ function hmbd_handle_pay() {
 			exit;
 		}
 	}
-	$id = hmbd_create_payment( $member, $due, $method );
+	$id = hmbd_create_payment( $member, $due, $method, $amount );
 	if ( is_wp_error( $id ) ) {
 		wp_safe_redirect( add_query_arg( 'hmbd_m', 'error', $back ) );
 		exit;
@@ -227,6 +241,33 @@ function hmbd_handle_pay() {
 		exit;
 	}
 	wp_redirect( $url ); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- payment provider checkout.
+	exit;
+}
+
+add_action( 'admin_post_nopriv_hmbd_change', 'hmbd_handle_change' );
+add_action( 'admin_post_hmbd_change', 'hmbd_handle_change' );
+
+/**
+ * The member hasn't sent their bank transfer and wants to pay another way: drop it.
+ */
+function hmbd_handle_change() {
+	$member = hmbd_current_member();
+	// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked with the member token below.
+	$t  = isset( $_POST['t'] ) ? sanitize_text_field( wp_unslash( $_POST['t'] ) ) : '';
+	$id = isset( $_POST['id'] ) ? absint( $_POST['id'] ) : 0;
+	// phpcs:enable
+	$back = hmbd_page_url();
+	if ( ! $member || ! hash_equals( hmbd_csrf( $member ), $t ) ) {
+		wp_safe_redirect( add_query_arg( 'hmbd_m', 'session', $back ) );
+		exit;
+	}
+	$p = hmbd_payment( $id );
+	if ( $p && $p['member'] === $member && 'pending' === $p['status'] && 'bank' === $p['method'] ) {
+		update_post_meta( $id, '_hmbd_status', 'cancelled' );
+		update_post_meta( $id, '_hmbd_note', __( 'The member chose to pay another way.', 'harambee-dues' ) );
+		$back = $back . '#hmbd-' . $p['due'];
+	}
+	wp_safe_redirect( $back );
 	exit;
 }
 
@@ -261,6 +302,7 @@ function hmbd_notice() {
 		'session'  => array( 'bad', __( 'Please sign in again to pay.', 'harambee-dues' ) ),
 		'nodue'    => array( 'bad', __( 'That due isn’t on your list. Please choose from the dues shown below.', 'harambee-dues' ) ),
 		'already'  => array( 'ok', __( 'Good news: that due is already paid.', 'harambee-dues' ) ),
+		'amount'   => array( 'bad', __( 'That amount doesn’t match what you owe. Please check it and try again.', 'harambee-dues' ) ),
 		'nomethod' => array( 'bad', __( 'Please choose how you’d like to pay.', 'harambee-dues' ) ),
 		'gateway'  => array( 'bad', __( 'We couldn’t reach the payment provider. No money was taken. Please try again, or pay by bank transfer.', 'harambee-dues' ) ),
 		'error'    => array( 'bad', __( 'Something went wrong on our side. Please try again.', 'harambee-dues' ) ),
@@ -347,7 +389,7 @@ function hmbd_account_html( $member ) {
 			$done[] = $d;
 		} else {
 			$open[] = $d;
-			$owed  += (float) $d['amount'];
+			$owed  += isset( $ledger['sum'][ $member ][ $d['id'] ] ) ? $ledger['sum'][ $member ][ $d['id'] ]['balance'] : (float) $d['amount'];
 		}
 	}
 	// Oldest unpaid first: that's what a member should clear first.
@@ -403,6 +445,8 @@ function hmbd_account_html( $member ) {
 			<?php
 			$pending = isset( $ledger['pending'][ $member ][ $d['id'] ] ) ? $ledger['pending'][ $member ][ $d['id'] ] : null;
 			$late    = (int) $d['due'] < time();
+			$sum     = isset( $ledger['sum'][ $member ][ $d['id'] ] ) ? $ledger['sum'][ $member ][ $d['id'] ] : null;
+			$balance = $sum ? $sum['balance'] : (float) $d['amount'];
 			?>
 			<section class="hmb-card hmbd-due" id="hmbd-<?php echo esc_attr( $d['id'] ); ?>">
 				<div class="hmbd-due__top">
@@ -417,16 +461,45 @@ function hmbd_account_html( $member ) {
 					</div>
 					<strong class="hmbd-amt"><?php echo esc_html( harambee_money( $d['amount'] ) ); ?></strong>
 				</div>
+				<?php if ( $sum ) : ?>
+					<div class="hmbd-part">
+						<span class="hmbd-part__bar" aria-hidden="true"><i style="width:<?php echo (int) min( 100, round( $sum['paid'] / max( 1, (float) $d['amount'] ) * 100 ) ); ?>%"></i></span>
+						<p>
+							<?php
+							/* translators: %s: amount. */
+							echo esc_html( sprintf( __( '%s paid', 'harambee-dues' ), harambee_money( $sum['paid'] ) ) );
+							?>
+							<strong>
+								<?php
+								/* translators: %s: amount. */
+								echo esc_html( sprintf( __( '%s left', 'harambee-dues' ), harambee_money( $balance ) ) );
+								?>
+							</strong>
+						</p>
+						<ul>
+							<?php foreach ( $sum['payments'] as $p ) : ?>
+								<li><?php echo esc_html( harambee_money( $p['amount'], $p['currency'] ) . ' · ' . wp_date( 'j M Y', (int) $p['paid_at'] ) . ' · ' . harambee_method_label( $p['method'] ) ); ?></li>
+							<?php endforeach; ?>
+						</ul>
+					</div>
+				<?php endif; ?>
 				<?php if ( $pending ) : ?>
 					<p class="hmbd-status is-wait"><?php harambee_the_icon( 'clock' ); ?>
 						<span>
 						<?php
-						/* translators: %s: reference. */
-						echo esc_html( sprintf( __( 'Waiting for the treasurer to confirm your bank transfer (ref %s).', 'harambee-dues' ), $pending['ref'] ) );
+						/* translators: 1: amount, 2: reference. */
+						echo esc_html( sprintf( __( 'Waiting for the treasurer to confirm your bank transfer of %1$s (ref %2$s).', 'harambee-dues' ), harambee_money( $pending['amount'], $pending['currency'] ), $pending['ref'] ) );
 						?>
 						<a href="<?php echo esc_url( hmbd_result_url( $pending ) ); ?>"><?php esc_html_e( 'See bank details', 'harambee-dues' ); ?></a>
 						</span>
 					</p>
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="hmbd-change">
+						<input type="hidden" name="action" value="hmbd_change">
+						<input type="hidden" name="id" value="<?php echo (int) $pending['id']; ?>">
+						<input type="hidden" name="t" value="<?php echo esc_attr( hmbd_csrf( $member ) ); ?>">
+						<?php esc_html_e( 'Haven’t sent the money yet?', 'harambee-dues' ); ?>
+						<button type="submit" class="hmbd-link"><?php esc_html_e( 'Pay another way', 'harambee-dues' ); ?></button>
+					</form>
 				<?php elseif ( $late ) : ?>
 					<p class="hmbd-status is-late"><?php harambee_the_icon( 'alert' ); ?> <?php esc_html_e( 'Overdue', 'harambee-dues' ); ?></p>
 				<?php endif; ?>
@@ -438,13 +511,30 @@ function hmbd_account_html( $member ) {
 						<summary class="hmb-btn">
 							<?php
 							/* translators: %s: amount. */
-							echo esc_html( sprintf( __( 'Pay %s', 'harambee-dues' ), harambee_money( $d['amount'] ) ) );
+							$label = sprintf( __( 'Pay %s', 'harambee-dues' ), harambee_money( $balance ) );
+							/**
+							 * Text of the button that opens the payment form.
+							 *
+							 * @param string $label   Label.
+							 * @param array  $d       Due.
+							 * @param float  $balance Amount still owed.
+							 */
+							echo esc_html( apply_filters( 'hmbd_pay_label', $label, $d, $balance ) );
 							?>
 						</summary>
 						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="hmbd-pay__form">
 							<input type="hidden" name="action" value="hmbd_pay">
 							<input type="hidden" name="due" value="<?php echo esc_attr( $d['id'] ); ?>">
 							<input type="hidden" name="t" value="<?php echo esc_attr( hmbd_csrf( $member ) ); ?>">
+							<?php
+							/**
+							 * Before the payment methods. Use it to let the member choose an amount.
+							 *
+							 * @param array $d       Due.
+							 * @param float $balance Amount still owed.
+							 */
+							do_action( 'hmbd_pay_form_amount', $d, $balance );
+							?>
 							<p class="hmbd-q"><?php esc_html_e( 'How would you like to pay?', 'harambee-dues' ); ?></p>
 							<div class="hmb-methods">
 								<?php foreach ( $online as $j => $g ) : ?>
@@ -486,18 +576,27 @@ function hmbd_account_html( $member ) {
 			<h3 class="hmbd-h"><?php esc_html_e( 'Paid', 'harambee-dues' ); ?></h3>
 			<ul class="hmb-card hmbd-paid">
 				<?php foreach ( $done as $d ) : ?>
-					<?php $p = $ledger['paid'][ $member ][ $d['id'] ]; ?>
+					<?php
+					$p   = $ledger['paid'][ $member ][ $d['id'] ];
+					$sum = $ledger['sum'][ $member ][ $d['id'] ];
+					$n   = count( $sum['payments'] );
+					?>
 					<li>
 						<span class="hmbd-tick"><?php harambee_the_icon( 'check' ); ?></span>
 						<span class="hmbd-paid__what"><strong><?php echo esc_html( $d['title'] ); ?></strong>
 							<small>
 								<?php
-								/* translators: 1: date, 2: method, 3: reference. */
-								echo esc_html( sprintf( __( 'Paid %1$s · %2$s · %3$s', 'harambee-dues' ), wp_date( 'j M Y', (int) $p['paid_at'] ), harambee_method_label( $p['method'] ), $p['ref'] ) );
+								if ( $n > 1 ) {
+									/* translators: 1: number of payments, 2: date. */
+									echo esc_html( sprintf( _n( '%1$d payment · last on %2$s', '%1$d payments · last on %2$s', $n, 'harambee-dues' ), $n, wp_date( 'j M Y', (int) $p['paid_at'] ) ) );
+								} else {
+									/* translators: 1: date, 2: method, 3: reference. */
+									echo esc_html( sprintf( __( 'Paid %1$s · %2$s · %3$s', 'harambee-dues' ), wp_date( 'j M Y', (int) $p['paid_at'] ), harambee_method_label( $p['method'] ), $p['ref'] ) );
+								}
 								?>
 							</small>
 						</span>
-						<span class="hmbd-amt"><?php echo esc_html( harambee_money( $p['amount'], $p['currency'] ) ); ?></span>
+						<span class="hmbd-amt"><?php echo esc_html( harambee_money( $sum['paid'], $p['currency'] ) ); ?></span>
 					</li>
 				<?php endforeach; ?>
 			</ul>
@@ -550,6 +649,17 @@ function hmbd_result_html( $p ) {
 					echo esc_html( sprintf( __( 'We’ve received %1$s for %2$s. Your receipt is on its way by email.', 'harambee-dues' ), $amt, $for ) );
 					?>
 				</p>
+				<?php $sum = $p['part'] ? hmbd_status( $p['member'], $p['due'] ) : null; ?>
+				<?php if ( $sum && ! $sum['settled'] ) : ?>
+					<p><strong>
+						<?php
+						/* translators: %s: amount. */
+						echo esc_html( sprintf( __( '%s left to pay.', 'harambee-dues' ), harambee_money( $sum['balance'], $p['currency'] ) ) );
+						?>
+					</strong></p>
+				<?php elseif ( $sum ) : ?>
+					<p><strong><?php esc_html_e( 'This is now fully paid.', 'harambee-dues' ); ?></strong></p>
+				<?php endif; ?>
 				<p class="hmb-ref"><?php esc_html_e( 'Reference', 'harambee-dues' ); ?>: <strong><?php echo esc_html( $p['ref'] ); ?></strong></p>
 			<?php elseif ( 'pending' === $p['status'] && 'bank' === $p['method'] ) : ?>
 				<span class="hmb-result__ico"><?php harambee_the_icon( 'bank' ); ?></span>
